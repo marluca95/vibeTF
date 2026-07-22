@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Trommel Rhythm Capture</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/fonts.css">
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+
+<div class="wrap">
+
+  <header>
+    <h1>Trommel — Rhythm Capture</h1>
+    <p>Prototype v15: real Trommelfont characters are now embedded and used for plain notes and rests, decoded key by key through direct back-and-forth rather than guessed — hand from keyboard side, duration and beam position each their own character, cross-checked against known rudiment stickings (Einerstreich, Paradiddle, Double Paradiddle all decode correctly). Roll figures (Wirbel, Schleppruf, gebundener Ruf, 3erli, Doublé) still use a hand-drawn tremolo + slur for now, since those specific glyphs aren't decoded yet. Bataflafla, Dreierstreich, and Mühlenrad still have neither detection rules nor notation of their own.</p>
+  </header>
+
+  <div class="panel">
+    <h2>Session settings</h2>
+    <div class="controls">
+      <div class="field">
+        <label for="bpm">Tempo (BPM)</label>
+        <input type="number" id="bpm" min="30" max="220" value="92">
+      </div>
+      <div class="field">
+        <label for="numerator">Beats / bar</label>
+        <select id="numerator">
+          <option value="2" selected>2</option>
+          <option value="3">3</option>
+          <option value="4">4</option>
+          <option value="6">6</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="denominator">Beat unit</label>
+        <select id="denominator">
+          <option value="4" selected>quarter</option>
+          <option value="8">eighth</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="griddiv">Smallest grid</label>
+        <select id="griddiv">
+          <option value="8">eighth</option>
+          <option value="16" selected>sixteenth</option>
+          <option value="32">32nd (Wirbel)</option>
+        </select>
+      </div>
+      <div class="field checkbox">
+        <input type="checkbox" id="triplets">
+        <label for="triplets">Allow triplets</label>
+      </div>
+      <div class="field">
+        <label for="countin">Count-in (bars)</label>
+        <input type="number" id="countin" min="0" max="4" value="1">
+      </div>
+      <div class="field">
+        <label for="measures">Record (bars)</label>
+        <input type="number" id="measures" min="1" max="16" value="4">
+      </div>
+      <div class="field">
+        <label for="coalesce">Coalesce (ms)</label>
+        <input type="number" id="coalesce" min="3" max="50" value="12">
+      </div>
+      <div class="field">
+        <label for="tolerance">Snap tolerance</label>
+        <input type="number" id="tolerance" min="0.1" max="0.5" step="0.05" value="0.3">
+      </div>
+      <div class="field">
+        <label for="rollfactor">Roll thresh ×32nd</label>
+        <input type="number" id="rollfactor" min="1.0" max="3.0" step="0.1" value="1.4">
+      </div>
+      <div class="field">
+        <label for="rollmin">Min roll length</label>
+        <input type="number" id="rollmin" min="3" max="30" value="5">
+      </div>
+      <div class="field">
+        <label for="flamgap">Flam max gap (ms)</label>
+        <input type="number" id="flamgap" min="10" max="150" value="55">
+      </div>
+      <div class="field">
+        <label for="templatetol">Template tolerance</label>
+        <input type="number" id="templatetol" min="0.1" max="1.0" step="0.05" value="0.45">
+      </div>
+      <div class="field">
+        <label for="timingoffset">Timing offset (ms)</label>
+        <input type="number" id="timingoffset" min="-100" max="100" value="0">
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Pads</h2>
+    <div class="pads">
+      <div class="pad" id="padL">
+        <div class="keys">D · F</div>
+        <div class="hand">Left hand</div>
+      </div>
+      <div class="pad" id="padR">
+        <div class="keys">J · K</div>
+        <div class="hand">Right hand</div>
+      </div>
+    </div>
+    <p class="hint">Tap freely with either finger on a side — D/F and J/K are the same channel, order doesn't matter. Pads flash on every accepted stroke, even before you hit Record, so you can warm up first.</p>
+
+    <div class="transport">
+      <button class="primary" id="btnRecord">● Record</button>
+      <button id="btnStop" disabled>■ Stop</button>
+      <button id="btnPlay" disabled>▶ Play back quantized</button>
+      <span id="status">Ready</span>
+    </div>
+    <div id="stats"></div>
+    <div class="transport">
+      <span id="calibration"></span>
+      <button id="btnApplyCalibration" disabled>Apply as offset</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Captured rhythm</h2>
+    <div class="legend">
+      <span><span class="swatch" style="border:1px solid var(--text-dim); background:transparent;"></span> raw tap</span>
+      <span><span class="swatch" style="background:var(--brass);"></span> quantized · L</span>
+      <span><span class="swatch" style="background:var(--slate);"></span> quantized · R</span>
+      <span><span class="swatch" style="background:var(--alert);"></span> uncertain — check by ear</span>
+      <span><span class="swatch" style="border-radius:1px; background:#9C86B4;"></span> flam / drag / Schleppruf grace note</span>
+      <span><span class="swatch" style="border-radius:1px; width:16px; height:3px; background:#9C86B4;"></span> Wirbel / Ruf span (dots show hand, in the L/R lanes)</span>
+      <span><span class="swatch" style="border-radius:1px; width:16px; height:3px; background:var(--brass);"></span> taught example match</span>
+    </div>
+    <div class="viz-scroll">
+      <svg id="viz" width="600" height="200" xmlns="http://www.w3.org/2000/svg"></svg>
+    </div>
+    <details>
+      <summary>Show raw data</summary>
+      <table id="rawTable"><thead><tr><th>#</th><th>Hand</th><th>Raw (ms)</th><th>Snapped (ms)</th><th>Δ (ms)</th><th>Grid</th><th>Role</th><th>Flag</th></tr></thead><tbody></tbody></table>
+    </details>
+  </div>
+
+  <div class="panel">
+    <h2>Notation</h2>
+    <p class="hint">Plain notes and rests now render as the actual Trommelfont characters — not redrawn shapes — decoded one at a time by you: hand follows which side of a QWERTZ keyboard a key sits on, and duration/beam-position (isolated, first/last in a run, or middle of one) each have their own dedicated character. Roll figures (Wirbel, Schleppruf, gebundener Ruf, 3erli, Doublé) still use a hand-drawn tremolo + slur, since those specific glyphs aren't decoded yet — but the Abschlag note within them now uses the real character too. A single reference line, right hand above it and left hand below, per the rules. Beam grouping only chains strictly-adjacent same-duration notes within a measure so far — mixed-duration beam groups aren't handled yet.</p>
+    <div class="viz-scroll">
+      <svg id="notation" width="600" height="140" xmlns="http://www.w3.org/2000/svg"></svg>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Teach a figure</h2>
+    <p class="hint">Record something, find its row range in the raw data table above, name it, and add it. That example gets checked against on every future recording — before any of the rule-based passes — so a figure you've actually taught takes priority over a guess. You can label the whole thing as one compound figure, or add two examples back to back (e.g. rows 1-6 as "5er-Ruf", rows 7-11 as "gebundener Ruf") if you'd rather teach the parts separately.</p>
+    <div class="controls">
+      <div class="field">
+        <label for="labelFrom">From #</label>
+        <input type="number" id="labelFrom" min="1" value="1">
+      </div>
+      <div class="field">
+        <label for="labelTo">To #</label>
+        <input type="number" id="labelTo" min="1" value="1">
+      </div>
+      <div class="field" style="min-width:220px;">
+        <label for="labelName">Label</label>
+        <input type="text" id="labelName" placeholder="e.g. 5er-Ruf">
+      </div>
+    </div>
+    <div class="transport">
+      <button id="btnAddExample">+ Add example</button>
+      <button id="btnClearExamples">Clear all</button>
+      <span id="labelStatus"></span>
+    </div>
+    <div id="examplesList"></div>
+    <details>
+      <summary>Export taught examples (JSON)</summary>
+      <textarea id="examplesExport" readonly rows="8" style="width:100%; font-family:var(--font-mono); font-size:12px; background:var(--panel-2); color:var(--text); border:1px solid var(--line); border-radius:var(--radius); margin-top:8px; padding:8px; resize:vertical;"></textarea>
+      <button id="btnCopyExamples" style="margin-top:8px;">Copy JSON</button>
+    </details>
+  </div>
+
+  <footer>
+    <p>On notation specifically: the real 2006 Trommelfont TTFs (all 7 variants — Regular, Bold, Italic, Bold/Italic, Tempi, and two Toms variants) are embedded directly in this file now, sourced from trommelfont.ch and uploaded directly rather than reconstructed from images. The character mapping was decoded one piece at a time through direct exchange rather than guessed or read off a picture: hand follows which physical side of a QWERTZ keyboard a key sits on (confirmed by decoding three independent known rudiment stickings — Einerstreich, Paradiddle, and Double Paradiddle — all correctly), and duration plus beam position (isolated / first-or-last in a run / middle of one) each get their own dedicated character rather than one glyph with a generic flag count. Rests (quarter/8th/16th) are hand-neutral, as they should be — a silence isn't played by either hand. What's still hand-drawn rather than real: the dedicated Wirbel and Ruf glyphs themselves (not decoded yet), and Schleppstreich/Doublé's special noteheads (the rules mention them explicitly but the exact shapes aren't confirmed) — a Schleppruf or gebundener Ruf's Abschlag now uses the real note character for its actual hand and duration, with tremolo slashes and a slur drawn as decoration around it rather than a fake generic notehead. Beam grouping currently only chains strictly-adjacent notes of the identical duration within one measure; mixed-duration beam groups (an eighth sharing a beam with two sixteenths, for instance) aren't handled. A single reference line, right hand above it and left hand below, per the rules — not the two-line staff this used earlier. Grace-note rolls and Rufe still never count toward the note value; only the Abschlag's own duration sets the rhythm. Barlines come from the session's own known tempo and meter, not inferred from the notes, since the metronome that recorded them already fixes exactly where each one falls.</p>
+    <p>A timing offset (set manually, or via the measured-bias suggestion next to the stats) shifts every captured stroke by a fixed amount before anything else touches it — grid quantization, idiom detection, and taught-example matching all see the corrected timing. This targets a systematic lead or lag specifically; it's a different fix from loosening tolerance, which would also blur genuine timing mistakes rather than just correcting a consistent bias. The suggestion only uses confident (non-uncertain) notes, since an uncertain note might genuinely belong to a different value rather than just being off. A taught example is checked before anything else: exact stroke count, exact hand pattern, and tempo-normalized timing (inter-onset intervals expressed as multiples of a 32nd note, so the same figure at a different tempo still matches) within the tolerance you set. No fuzzy length matching yet, so a take with one extra or missing stroke won't match — that's the honest limit of this first version, worth knowing before relying on it. Examples persist in this browser between visits and can be exported as JSON below to back up or send along. Below the taught-example pass, idiom detection runs five rule-based passes on raw, pre-quantization timing, in priority order. First, a flam-shaped opener (opposite hands, tight gap) flowing straight into a short trailing roll of an EVEN 2-8 more strokes is a Schleppruf, labeled by total stroke count (flam's main note + tail = always odd, since a Ruf's own final stroke — the Abschlag — always counts toward its total: flam + 4 trailing strokes = a 5er-Ruf, never a 4er) — but only if the roll body (the main note through the second-to-last tail stroke, i.e. everything except the flam's grace note and the final Abschlag) is a clean, all-doubles Wirbel with nothing left over. Merely containing a double somewhere isn't enough — an earlier version of this check was too loose, which is what let a sequence like R,L,L,R get mislabeled as a valid tail when it isn't one. Second, exactly 2 strokes on the same hand, roll-speed and isolated, is a Doublé — its own thing, not a call, so it isn't held to that odd-count rule. Third, any other short roll-speed run of 3 to 10 strokes that ISN'T flam-fronted — because pass one already claimed those — is either a "3erli" (exactly 3 strokes, needing just one double-stroke segment somewhere) or a gebundener Ruf (5, 7, or 9 strokes, needing the SAME strict all-doubles roll body as a Schleppruf, exempting only the final Abschlag): a bound roll with no drag opener, where the run's own last stroke is the closing main stroke it ends on. A run that's purely alternating single strokes has no roll component at all and gets no label either way. A run longer than 10 strokes gets one more chance here: if it's a clean repeat of a 3-stroke unit (one hand single, the other double, either order — e.g. R,L,L,R,L,L,... as in "Grundlage 3er"), it's split into one "3erli" per repetition instead of falling through as one undifferentiated blob. This length range and the periodicity check are both fixed and deliberately independent of the Wirbel minimum below; tying the length cap to that setting was a bug that made a real 5-stroke gebundener Ruf fall through unrecognized. All of this has to run before the general roll pass, or a fast-enough figure gets swallowed whole into one undifferentiated Wirbel and loses its identity either way. Fourth, sustained fast runs become a Wirbel — but only where every hand segment in the run is a genuine double-stroke, all the way through, no exceptions. This is a hard rule, not a tunable one: a run built from single hits on one hand interleaved with doubles on the other must never be called Wirbel, however long or fast it runs; the check stops the run right before the first segment that breaks this, so a genuine Wirbel prefix still gets caught even if what follows doesn't qualify. Separately, sustained runs continue through occasional timing wobble via hysteresis — a stricter bound to start the run, a looser one to keep it going — and that looser bound is capped below a 16th note's natural spacing on purpose: wider than that, and an already-confirmed roll will keep extending right through a normal-speed transition into whatever comes next, exactly what once let a gebundener Ruf swallow one extra stroke from a following figure. Fifth, 2+ tight grace notes before a main note become a drag. Sixth, single tight opposite-hand pairs become flams. Playback chains every roll-shaped figure — taught matches, standalone Wirbel, gebundener Ruf, 3erli, Doublé, and a Schleppruf's tail — forward from one grid-anchored point using the real gaps they were played with, instead of snapping each internal stroke to the grid independently; a Schleppruf's and drag's grace notes are chained backward the same way. Not yet handled by rules or examples: Bataflafla, Dreierstreich, and Mühlenrad. Quantization of ordinary plain notes still snaps each one independently; a phrase-level pass that penalizes switching subdivisions mid-bar is a reasonable next refinement. Timestamps use the audio clock (<code>AudioContext.currentTime</code>), not JS <code>setTimeout</code>, so grid math stays accurate regardless of UI frame rate.</p>
+  </footer>
+
+</div>
+
+<script src="js/state.js"></script>
+<script src="js/capture-session.js"></script>
+<script src="js/quantize-idioms.js"></script>
+<script src="js/orchestrator.js"></script>
+<script src="js/render-timing.js"></script>
+<script src="js/notation.js"></script>
+<script src="js/playback.js"></script>
+<script src="js/teaching.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

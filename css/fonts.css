@@ -1,0 +1,48 @@
+/* Real Trommelfont 2006 TTF variants, referenced as actual font files rather
+   than base64 (much friendlier for version control and diffing than the
+   embedded-data-URI approach the single-file prototype used).
+   Source: http://www.trommelfont.ch/trommelfont/2006Trommelfont.zip
+   Character mapping for these fonts is documented in README.md and encoded
+   in js/notation.js (TF_NOTE_CHARS / TF_RESTS). */
+
+@font-face {
+  font-family: 'TrommelfontRegular';
+  src: url('../fonts/2006T___.TTF') format('truetype');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'TrommelfontBold';
+  src: url('../fonts/2006TB__.TTF') format('truetype');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'TrommelfontItalic';
+  src: url('../fonts/2006TI__.TTF') format('truetype');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'TrommelfontBoldItalic';
+  src: url('../fonts/2006TBI_.TTF') format('truetype');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'TrommelfontTempi';
+  src: url('../fonts/2006TT__.TTF') format('truetype');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'TrommelfontToms';
+  src: url('../fonts/2006TS__.TTF') format('truetype');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'TrommelfontTomsBold';
+  src: url('../fonts/2006TSB_.TTF') format('truetype');
+  font-display: swap;
+}
