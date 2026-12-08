@@ -24,7 +24,7 @@ trommel-rhythm-capture/
 │   ├── quantize-idioms.js  grid quantization + all rudiment-detection passes
 │   ├── orchestrator.js     ties capture → quantize → idioms → render together
 │   ├── render-timing.js    the raw-timing analysis visualization (SVG)
-│   ├── notation.js         Trommelfont character tables + real notation rendering
+│   ├── notation.js         Trommelfont character tables + the single notation line (screen and Word copy)
 │   ├── playback.js         audible playback of the quantized/recognized result
 │   ├── teaching.js         "teach a figure" — labeled example templates
 │   └── main.js             event listener wiring
@@ -48,7 +48,8 @@ Runs as a sequence of passes over raw, pre-quantization timing (the sub-grid tim
 | Pass | Figure | Rule |
 |---|---|---|
 | −1 | **Taught example** | Checked first, before any rule-based guess. Exact stroke count + exact hand pattern + tempo-normalized timing (inter-onset intervals as multiples of a 32nd note) within tolerance. No fuzzy length matching yet — one extra/missing stroke won't match. |
-| 0 | **Schleppruf** | A flam-shaped opener (opposite hands, tight gap) flowing into a trailing roll of an **even** 2–8 strokes. Labeled by total count (flam-main + tail = always odd: 3er/5er/7er/9er-Ruf, never even). **Critically**: the roll body (main note through the second-to-last tail stroke — everything except the flam's grace note and the final Abschlag) must be a clean, all-doubles Wirbel shape. Merely *containing* a double isn't enough. |
+| −0.5 | **Tagwachtstreich** | Per quarter beat, from the stroke nearest the beat: sticking `X yy X Y xx Y` (8 strokes, eighth stroke still inside the beat) = einfacher; `X yy X Y xx` (7 strokes, the next stroke is the following beat) = doppelter. Sticking + overall span only, so spacing inside the figure may be uneven. Stored among `templateMatches` with a `tagwacht` payload. |
+| 0 | **Flam-fronted Ruf** (regular Ruf **or** Schlepp + gebundener Ruf) | A flam-shaped opener (opposite hands, tight gap) flowing into a trailing roll. **The flam's main stroke decides which of two different figures this is** — a distinction a raw stroke count would wrongly conflate: (a) **main doubled** — its own hand repeats on the very next stroke — the flam flows into one *integrated* all-doubles roll and it's a **regular Ner-Ruf** (main + tail, always odd: **5er / 7er / 9er**). e.g. flam + `R,L,L,R,R,L,L,R` = a 9er-Ruf. (b) **main single** — its hand does *not* repeat — the flam is a **Schlepp** ornament on a lone stroke, and an independent **gebundener Ner-Ruf** follows from the next stroke. e.g. flam + `L,L,R,R,L,L,R` = **Schlepp + gebundener 7er-Ruf**. (The one difference from a regular Ruf: here the Schlepp is *not* part of the roll.) No rechts/links suffix: whether a gebundener Ruf is genuinely "handed" depends on length — a 5er-gebunden alternates and covers both hands, a 7er-gebunden is handed (rechts vs. links are two rudiments) — but for writing it up, `gebundener Ner-Ruf` is enough. Either way the roll body (everything except grace and Abschlag) must be a clean, all-doubles Wirbel — merely *containing* a double isn't enough. **There is no 3er-Ruf**: a Ruf is a clear Wirbel with two strokes per hand, so it needs a roll body of at least one full double *plus* the Abschlag (tail ≥ 4). Allowing a tail of 2 previously produced a bogus "3er-Ruf" and also stole the first four strokes of a genuine 5er-Ruf whose Abschlag detached. |
 | 1 | **Gebundener Ruf / 3erli** | Any other short roll-speed run of 3–10 strokes that isn't flam-fronted. Exactly 3 strokes = "3erli" (a basic drilled unit, *not* a Ruf — needs just one double-stroke segment somewhere). 5/7/9 strokes = gebundener Ruf, needing the same strict all-doubles roll body as a Schleppruf, exempting only the final Abschlag. Longer runs get one more chance: a clean repeat of a 3-stroke unit (one hand single, other double) splits into multiple "3erli" instead of one blob (handles drilled exercises like "Grundlage 3er": R,L,L,R,L,L,...). This length range is fixed and deliberately independent of the Wirbel minimum below — tying them together was a real bug that made genuine 5-stroke Rufe fall through unrecognized. |
 | 2 | **Wirbel** | Sustained fast runs — but **only** where every hand segment is a genuine double-stroke, all the way through. This is a hard rule, not tunable: a run with any single-hand hit must never be called Wirbel, regardless of speed/length. Continues through occasional timing wobble via hysteresis (stricter bound to start, looser to continue) — but the looser bound is capped below a 16th note's natural spacing on purpose, or a confirmed roll would bleed through a normal-speed transition into whatever follows. |
 | 3 | **Drag** | 2+ tight grace notes before a main note (checked before flam, or a drag's leading grace gets orphaned by a pairwise flam match on its tail). |
@@ -68,60 +69,114 @@ Runs as a sequence of passes over raw, pre-quantization timing (the sub-grid tim
 3. **"Gebunden" (bound) = a slur into the Abschlag.** Doubled grace notes *with* a slur are compressed/rushed toward the closing stroke. *Without* a slur, they're spaced evenly and played "open." This is the real distinction — not stroke count, which was an earlier, wrong guess.
 4. Schleppstreich and Doublé apparently get **distinct special noteheads** rather than a generic slashed grace note. A Doublé's soft/piano stroke isn't notated as a separate note at all.
 
-### Confirmed Trommelfont character mapping (Regular, `2006T___.TTF`)
+### Trommelfont character mapping (2006 fonts) — re-decoded 2026-12
 
-Decoded through direct back-and-forth confirmation, cross-checked against known rudiment stickings extracted verbatim from the thesis (Einerstreich, Paradiddle, and Double Paradiddle all decode correctly under this rule) — not guessed, not read off a rendered image.
+**Source of truth: `js/notation.js`** (`TF_NOTES`, `TF_RUF`, `TF_SYM`) and the
+full table in `reference/typing-table.md`. The mapping was read off the **actual
+2006 font files in `fonts/`** — beam lengths and head positions measured from the
+glyph outlines with fontTools, shapes checked on enlarged renders.
 
-**Hand rule**: which physical side of a QWERTZ keyboard the key sits on — not a fixed row, not a fixed pair of keys.
+> **The 2013 Tipp-Tabelle PDF in `reference/` does not match these fonts.** Its
+> key layout is for the 2013 release (e.g. it shows the quarter rest on `„`, the
+> 8th rest on `*`, the 16th rest on `(`, a 15er on `Q`). In the 2006 fonts those
+> keys draw other things. Use the PDF to understand *what kinds* of symbols
+> exist, never to look up a key.
 
-| Duration | Left | Right |
-|---|---|---|
-| Whole | `h` | `j` |
-| Half | `g` | `k` |
-| Quarter | `f` | `l` |
-| 8th, isolated | `a` | `ö` |
-| 16th, isolated | `s` | `ä` |
-| 32nd, isolated | `d` | `$` |
-| 8th, connected (only one state) | `z` | `u` |
-| 16th, connected — boundary (first/last in run) | `t` | `i` |
-| 16th, connected — middle of run | `r` | `o` |
-| 32nd, connected — boundary | `e` | `p` |
-| 32nd, connected — middle | `w` | `ü` |
-| 64th, connected (only one state confirmed) | `q` | `¨` |
+How the font works:
 
-Rests (hand-neutral — a silence isn't played by either hand):
+- Every note glyph is 420 units wide and carries its own piece of the reference
+  line; left-hand heads sit below it, right-hand heads above.
+- **A space has no line** and tears a hole in the staff. The spacer is `0` (a
+  bare 140-unit piece of line). `'` is the barline, `°` / `` ` `` open and close.
+- **Beams run from a stem to the right**, towards the next glyph. So a beamed
+  group is typed with beam glyphs for every note except the last, which gets the
+  **quarter character** (nothing to its right) — the expert's `orof`.
+  The number of beams between two notes is that of the *longer* one; a shorter
+  note in front of a longer one uses the "half beam" glyph (`t`/`i`, `e`/`p`:
+  one beam more than its neighbour, as a stub). 8th + two 16ths R R L = `uof`;
+  two 16ths + 8th R L R = `otl`.
+- **Rests are spread over three faces**: quarter = Regular `"`, 8th = Bold `°`,
+  dotted 8th = Bold `` ` ``, 16th = Italic `"`, 32nd = Italic `°`. They are
+  zero-width, centred on the cursor, so they are typed between `0` spacers.
+  Time signatures are Italic (`.` = 4/4, `,` = 3/4, `m` = 2/4 …).
+- Bold and Italic are style-linked faces of the single family `2006Trommelfont`,
+  so in Word they are simply bold / italic runs.
+- Two ornamented note sets exist next to the plain one. Notes with a **small
+  flag on top of the head** (number row) are the **Doublé** — confirmed by the
+  expert: the glyph stands for a stroke followed a 16th later by a flam on the
+  same hand; the whole pattern is written as that one note. Notes with a
+  **tick above the head** (bottom letter row) are used for the Schlepp (flam);
+  that half is still an assumption.
+- **Rufe**: one glyph = the roll's first note (slashes on the stem) + count +
+  slur to the Abschlag, which is typed as the next ordinary note. Counts in
+  Regular: 5, 7, 9, 11, 13, 17. Each count comes in up to three forms: beamed
+  towards the Abschlag, normal size without beam, and a small flagged form.
+  **Auftakt-Ruf (expert):** a Ruf opened by a flam is an Auftakt-Ruf. It does
+  not count towards the value of any Takt — the Takt starts with its Abschlag.
+  It is written with the small glyph directly in front of the Abschlag and
+  takes no time of its own; at the very start it stands before the first
+  barline. The flam is part of the figure: the right Auftakt-5er with flam is
+  `J`. No other count/hand has a flam variant in Regular (reported under the
+  line when used). **Gebundene Rufe (expert)** do not count either: they fit
+  into any longer stretch before their Abschlag (between a dotted 8th and the
+  following 16th, between two 8ths). Strokes played during the end of the count-in are kept when
+  they run without a break into the first beat, so a pickup can be recorded.
 
-| Value | Character |
+### The notation line (screen = Word)
+
+`buildNotationScore` produces one continuous line as runs of `{text, face}`.
+The page shows exactly that line in the real font, and **Copy line for Word**
+puts the same runs on the clipboard as rich text. No spaces, no line breaks.
+
+Per quarter beat (`beatTokens`): empty beat → quarter rest; a late first note →
+the matching rest in front; one note → quarter (on the beat) or flagged note;
+several → a beamed group closed by the quarter character. Dots (`<` left,
+`>` right) and the triplet `3` (`\`) are zero-width and typed before their note.
+
+**Note values are checked.** Every beat must add up to one quarter (a tuplet
+to its slots). `beatTokens` / `tagwachtTokens` report the sum they wrote; the
+app names any beat that does not add up under the line, and the harness sweeps
+every possible onset pattern on the 16th, triplet and 32nd grids. Consequences:
+leading gaps get exact rests (e.g. 3/16 = dotted 8th rest), a triplet quarter +
+8th is written unbeamed, and a beat that would need an inexpressible value
+inside a beam (5/32, 7/32) is written note by note with rests. Keep this true
+when adding figures.
+
+How the detected figures are written:
+
+| Figure | Written as |
 |---|---|
-| Quarter rest | `„` |
-| 8th rest | `*` |
-| 16th rest | `(` |
+| flam | Schlepp (tick) form of the main note |
+| drag (2+ graces) | Zweierli (`+` below / `?` above the line) + main note |
+| 3erli | Zweierli + last stroke (approximation) |
+| Doublé — a stroke, then a 16th later a flam on the same hand (R, l-R = right Doublé) | one flagged note at the flam's position; the earlier stroke and the grace are not written |
+| flam-fronted Ner-Ruf = Auftakt-Ruf | small Ruf glyph (with flam where the font has one) hung in front of the Abschlag, no time of its own |
+| gebundener Ner-Ruf | takes no value: small Ruf glyph squeezed in before its Abschlag. Inside a beamed group the Italic glyph with the beam running underneath (`r` `e` `t` left 5/7/9, `o` `p` `i` right) |
+| Schlepp + gebundener Ruf | Schlepp note, Ruf glyph, Abschlag |
+| einfacher Tagwachtstreich (`R ll R L rr L` in one beat, or mirrored) | sextuplet with correct values: a main stroke followed by a Zweierli is an **8th**, one followed directly by a main stroke a **16th** → 8th 16th 8th 16th (2+1+2+1 = 6). Zweierli inside the 8th's beam with the Bold beam-through glyph (`+` / `?`); Bold-Italic `e` = 6 underneath. R-start: `u[B:+]i[BI:e]z[B:?]f` |
+| doppelter Tagwachtstreich (`R ll R L rr` then `L rr L R ll`) | two quintuplets, 8th 16th 8th each (2+1+2 = 5), Bold-Italic `o` = 5; the Zweierli closing a beat is written as a plain Zweierli leading into the next beat |
+| Wirbel | Ruf glyph of its stroke count (nearest available count, reported under the line) |
 
-Other confirmed: `@` = a dotted quarter note (3/8) — exact mechanism (standalone glyph vs. a dot-modifier combined with a base note) not yet confirmed. `[`, `]`, `{`, `}` = dashed lines (tempo/dynamics markers, not note durations).
+## Known limitations / open questions
 
-**"Connected" and beam states, explained**: this font doesn't have one character per duration — durations that can beam together (8th/16th/32nd/64th) have *separate characters per position within a beamed run*. "Full bar" = the beam connects onward to the next note of the same value; "half bar" = it doesn't. A run of same-duration notes decodes as: first/last = **boundary** state, anything strictly between = **middle** state, a lone note with no same-duration neighbor = **isolated**. This is computed fresh per measure in `notation.js` (`computeBeamStates`), chaining only strictly-adjacent identical-duration notes — mixed-duration beam groups (e.g. an eighth sharing a beam with two sixteenths) aren't handled yet.
-
-### What's real vs. still hand-drawn
-
-| Element | Status |
-|---|---|
-| Plain notes (all durations, both hands, correct beam state) | **Real Trommelfont character** |
-| Rests (quarter/8th/16th) | **Real Trommelfont character** (character confirmed; automatic placement into the score not yet built — see Known limitations) |
-| A roll-figure's Abschlag (closing note) | **Real Trommelfont character** for its actual hand + duration |
-| Tremolo slashes / slur decoration around a roll figure | Hand-drawn SVG (the actual Wirbel/Ruf glyphs aren't decoded yet) |
-| Flam/drag grace notes | Hand-drawn SVG diamond + slash (Schleppstreich/Doublé's real special noteheads aren't decoded yet) |
-| Dotted notes beyond `@` | Hand-drawn approximation (small dot mark next to the base-duration real character) |
-
-## Known limitations / next-session priorities
-
-1. **"There are still some issues with the decoding"** — the user flagged this at the end of the last session without specifying what. **Ask them directly what's wrong before changing the character table** — don't guess and re-break something that was already confirmed correct.
-2. Dedicated Wirbel/Ruf glyphs not decoded — currently hand-drawn tremolo + slur standing in for them.
-3. Schleppstreich/Doublé special noteheads not decoded.
-4. Beam grouping only chains identical-duration adjacent notes; mixed-duration beam groups aren't handled.
-5. No automatic rest insertion into the score yet — a gap between two notes currently just extends the *previous* note's duration rather than being split into an explicit note+rest at a beat boundary. The rest *characters* are confirmed and ready; the beat-alignment algorithm to decide where to place them isn't built.
-6. Dotted-note glyphs beyond `@` (dotted half, dotted eighth, etc.) aren't confirmed.
-7. Quantization of ordinary plain notes still snaps each independently; a phrase-level pass penalizing mid-bar subdivision switches (straight vs. triplet) is a reasonable refinement.
-8. Bataflafla, Dreierstreich, Mühlenrad have neither detection rules nor notation.
+1. **To confirm with the expert** (each is one table entry in `notation.js`):
+   tick-above-head = Schlepp (flag = Doublé is confirmed); how the left
+   Auftakt-5er with flam is typed; how "gebunden" differs in writing; how a 3erli is really written.
+2. Dotted 8th + 16th: the closing 16th cannot show its second-beam stub (the
+   closer is a quarter glyph). No glyph for this was found in Regular.
+3. Empty beats are written as quarter rests one by one (no half / whole rests),
+   and a note is never held longer than its beat.
+4. No 15er glyph and no count-less Wirbel glyph in 2006 Regular; a Wirbel uses
+   the nearest count. The Italic face has slashed ("gestrichene") notes that
+   could serve — not decoded yet.
+5. Meters are laid out in quarter beats; x/8 meters are not grouped in threes.
+6. Forgiveness built in: a Ruf's Abschlag may come late (up to a good 16th
+   after the roll body) and still belongs to the Ruf; notes snapped onto the
+   same grid point are merged (opposite hands = a wide flam, same hand = one
+   note) instead of being written as 64ths. Bataflafla, Dreierstreich,
+   Mühlenrad: no detection, no notation.
+7. Quantization snaps each plain note independently (no phrase-level pass).
+8. `font-lab.html` predates this decoding; its notes may be stale.
 
 ## Sources
 

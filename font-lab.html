@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Trommelfont Lab</title>
+<link rel="stylesheet" href="css/fonts.css">
+<style>
+  :root { --ink:#1a1a1a; --line:#3b6fb0; --muted:#777; --bg:#fbfaf7; --panel:#fff; --ok:#1f8a4c; --no:#c23b3b; --edge:#e5e2da; }
+  body { font-family: system-ui, sans-serif; margin:0; background:var(--bg); color:var(--ink); }
+  .wrap { max-width:1080px; margin:0 auto; padding:24px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p.sub { color:var(--muted); margin:0 0 20px; font-size:13px; }
+  .panel { background:var(--panel); border:1px solid var(--edge); border-radius:10px; padding:16px 18px; margin-bottom:22px; }
+  h2 { font-size:14px; margin:0 0 8px; text-transform:uppercase; letter-spacing:.05em; color:#555; }
+  .controls { display:flex; gap:16px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+  input[type=text] { font-size:15px; padding:7px 9px; border:1px solid #ccc; border-radius:6px; font-family:monospace; }
+  #freeInput { width:340px; }
+  label { font-size:13px; color:#444; }
+  svg { display:block; }
+  .scroll { overflow-x:auto; border:1px solid #eee; border-radius:6px; background:#fff; }
+  .note { font-size:12px; color:var(--muted); margin:8px 0; }
+  code { background:#f2efe8; padding:1px 4px; border-radius:3px; font-size:12px; }
+
+  .sechead { font-size:12px; font-weight:600; text-transform:uppercase; letter-spacing:.05em; color:#8a7f6a; margin:18px 0 6px; }
+  .row { display:grid; grid-template-columns: 210px 120px 92px 1fr; gap:10px; align-items:center; padding:6px 4px; border-bottom:1px solid #f0eee8; }
+  .row .lbl { font-size:13px; }
+  .row .lbl .cap { font-family:monospace; color:#666; font-size:12px; }
+  .glyphcell { background:#fff; }
+  .toggle button { border:1px solid #ccc; background:#fff; border-radius:6px; padding:4px 9px; cursor:pointer; font-size:13px; margin-right:4px; }
+  .toggle button.on-ok { background:var(--ok); color:#fff; border-color:var(--ok); }
+  .toggle button.on-no { background:var(--no); color:#fff; border-color:var(--no); }
+  .fix { display:flex; gap:10px; align-items:center; }
+  .fix.hidden { display:none; }
+  .fix input { width:120px; }
+  .fix .previewwrap { border:1px dashed #ddd; border-radius:6px; }
+  .primary { background:#2f4b78; color:#fff; border:none; border-radius:6px; padding:9px 14px; cursor:pointer; font-size:14px; }
+  #exportOut { width:100%; height:180px; font-family:monospace; font-size:12px; margin-top:10px; padding:8px; border:1px solid #ccc; border-radius:6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Trommelfont Lab</h1>
+  <p class="sub">Left-hand noteheads hang below the reference line, right above — the hand is baked into each glyph. Type in the box to test any character, then confirm each row of the table below.</p>
+
+  <div class="panel">
+    <h2>Type symbols on the line (scratch)</h2>
+    <div class="controls">
+      <input type="text" id="freeInput" value="orof" spellcheck="false">
+      <label>variant
+        <select id="variantSel">
+          <option value="TrommelfontRegular">Regular</option>
+          <option value="TrommelfontBold">Bold (accents?)</option>
+          <option value="TrommelfontItalic">Italic</option>
+          <option value="TrommelfontBoldItalic">Bold Italic</option>
+          <option value="TrommelfontTempi">Tempi (tempo #s)</option>
+          <option value="TrommelfontToms">Toms</option>
+          <option value="TrommelfontTomsBold">Toms Bold</option>
+        </select>
+      </label>
+      <label>size <input type="range" id="sizeRange" min="24" max="150" value="80"></label>
+      <span id="sizeVal" class="cap"></span>
+    </div>
+    <div class="scroll"><svg id="freeSvg"></svg></div>
+    <div class="note">Rests, and likely the Schlepp / Doublé / accent forms of notes, live in a <b>different variant</b> (the standard rest keys render as notes in Regular). Switch the variant above and re-type to hunt for them.</div>
+  </div>
+
+  <div class="panel">
+    <h2>Confirm the typing table</h2>
+    <p class="note">Each row shows my guess as a real glyph. Click <b>✓</b> if it's right, or <b>✗</b> and type the correct value.
+      For <b>note / rest / ornament</b> rows, type the correct <b>character</b> and pick its <b>font variant</b> (the paste-back can't carry the font otherwise) — it renders live next to the box; test it in the scratch box above first.
+      For <b>Ruf</b> rows the character is fixed and you correct the <b>meaning</b> in words.
+      When done, click <b>Export</b> at the bottom and paste the result back to me.</p>
+    <div id="confirmTable"></div>
+    <div style="margin-top:14px;">
+      <button class="primary" id="exportBtn">⬇ Export answers</button>
+      <span class="note" id="progress"></span>
+    </div>
+    <textarea id="exportOut" placeholder="Your answers appear here after you click Export — copy and paste them back." readonly></textarea>
+  </div>
+</div>
+
+<script>
+  const UPM = 1800, LINE_FONT_Y = 1216;
+  const NS = 'http://www.w3.org/2000/svg';
+  function el(tag, attrs) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; }
+
+  // Draw a string of glyphs on one reference line (same technique as the app).
+  function drawLine(svg, text, size, fontFamily) {
+    fontFamily = fontFamily || 'TrommelfontRegular';
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    const lineY = size * 0.85;
+    const baselineY = lineY + LINE_FONT_Y * size / UPM;
+    const charW = size * 0.62;
+    const width = Math.max(120, 24 + [...text].length * charW + 30);
+    const height = baselineY + size * 0.45 + 8;
+    svg.setAttribute('width', width); svg.setAttribute('height', height);
+    svg.appendChild(el('line', { x1:0, y1:lineY, x2:width, y2:lineY, stroke:'#3b6fb0', 'stroke-width':1.4 }));
+    let x = 18;
+    for (const ch of text) {
+      if (ch !== ' ') {
+        const t = el('text', { x, y: baselineY, fill:'#111' });
+        t.setAttribute('font-family', fontFamily);
+        t.setAttribute('font-size', String(size));
+        t.textContent = ch;
+        svg.appendChild(t);
+      }
+      x += charW;
+    }
+  }
+  // Small single-glyph cell.
+  function glyphSVG(ch, size, fontFamily) {
+    size = size || 40;
+    const svg = el('svg', {});
+    if (ch) drawLine(svg, ch, size, fontFamily); else { svg.setAttribute('width', 60); svg.setAttribute('height', size); }
+    return svg;
+  }
+
+  const VARIANTS = [
+    ['TrommelfontRegular','Regular'], ['TrommelfontBold','Bold'], ['TrommelfontItalic','Italic'],
+    ['TrommelfontBoldItalic','BoldItalic'], ['TrommelfontTempi','Tempi'], ['TrommelfontToms','Toms'],
+    ['TrommelfontTomsBold','TomsBold']
+  ];
+  const VARIANT_LABEL = {}; VARIANTS.forEach(([v,l]) => VARIANT_LABEL[v]=l);
+  function makeVariantSelect() {
+    const s = document.createElement('select');
+    VARIANTS.forEach(([v,l]) => { const o=document.createElement('option'); o.value=v; o.textContent=l; s.appendChild(o); });
+    return s;
+  }
+
+  // ---- rows ----
+  // mode 'char'   : label is a MEANING, guess is the character. You confirm/fix the character.
+  // mode 'meaning': ch is a fixed CHARACTER, guess is my meaning text. You confirm/fix the meaning.
+  const SECTIONS = [
+    { name: 'Notes — left hand (head below line)', rows: [
+      ['n_hL','char','whole','h'], ['n_gL','char','half','g'], ['n_fL','char','quarter','f'],
+      ['n_aL','char','8th — flag (alone)','d'], ['n_zL','char','8th — beamed','z'],
+      ['n_sL','char','16th — flag (alone)','s'], ['n_rL','char','16th — FULL beam','r'], ['n_tL','char','16th — HALF beam','t'],
+      ['n_dL','char','32nd — flag (alone)','a'], ['n_wL','char','32nd — FULL beam','w'], ['n_eL','char','32nd — HALF beam','e'],
+      ['n_qL','char','64th — beamed','q'],
+    ]},
+    { name: 'Notes — right hand (head above line)', rows: [
+      ['n_jR','char','whole','j'], ['n_kR','char','half','k'], ['n_lR','char','quarter','l'],
+      ['n_oR','char','8th — flag (alone)','ö'], ['n_uR','char','8th — beamed','u'],
+      ['n_aeR','char','16th — flag (alone)','ä'], ['n_oR2','char','16th — FULL beam','o'], ['n_iR','char','16th — HALF beam','i'],
+      ['n_dolR','char','32nd — flag (alone)','$'], ['n_ueR','char','32nd — FULL beam','ü'], ['n_pR','char','32nd — HALF beam','p'],
+      ['n_diR','char','64th — beamed','¨'],
+    ]},
+    { name: 'Rests  (old code values were WRONG — these are candidates)', rows: [
+      ['r_whole','char','whole rest','#'], ['r_half','char','half rest','¬'], ['r_quarter','char','quarter rest','"'],
+      ['r_8','char','8th rest','@'], ['r_16','char','16th rest',''], ['r_32','char','32nd rest',''],
+    ]},
+    { name: 'Ornaments  (still hand-drawn placeholders — need real glyphs)', rows: [
+      ['o_flam','char','flam — grace note',''], ['o_flam2','char','flam — main note',''],
+      ['o_drag','char','drag / Schleppstreich',''], ['o_double','char','Doublé',''], ['o_schlepp','char','Schlepp ornament',''],
+    ]},
+    { name: 'Rufe — correct the MEANING as: <count>er + <links/rechts> + <Volltakt / Auftakt / gebunden>', rows: [
+      ['ruf_A','meaning','A','13er, left, dotted'], ['ruf_B','meaning','B','half note? (below line)'],
+      ['ruf_C','meaning','C','note, stem up (below line)'], ['ruf_D','meaning','D','9er, left'],
+      ['ruf_E','meaning','E','9er, left (variant)'], ['ruf_F','meaning','F','7er, left, dotted'],
+      ['ruf_G','meaning','G','5er, left'], ['ruf_H','meaning','H','barline / spacer?'],
+      ['ruf_I','meaning','I','5er, right'], ['ruf_J','meaning','J','5er, right (variant)'],
+      ['ruf_K','meaning','K','5er, right (variant)'], ['ruf_L','meaning','L','7er, right, dotted'],
+      ['ruf_M','meaning','M','plain roll / Wirbel (no number)?'], ['ruf_N','meaning','N','half note? (below line)'],
+      ['ruf_O','meaning','O','7er, left, dotted + thick beam'], ['ruf_P','meaning','P','9er, right'],
+      ['ruf_Q','meaning','Q','17er, left'], ['ruf_R','meaning','R','7er, right, dotted + thick beam'],
+      ['ruf_S','meaning','S','11er, two noteheads (flam-started?)'], ['ruf_T','meaning','T','5er, right (variant)'],
+      ['ruf_U','meaning','U','5er, right + thick beam'], ['ruf_V','meaning','V','flam? (two close noteheads)'],
+      ['ruf_W','meaning','W','13er, left, dotted'], ['ruf_X','meaning','X','note, stem up (above line)'],
+      ['ruf_Y','meaning','Y','closer / half-bar note (above line)'], ['ruf_Z','meaning','Z','5er, left + thick beam'],
+      ['ruf_ag','meaning','à','11er, right?'], ['ruf_eg','meaning','è','13er, right?'], ['ruf_ea','meaning','é','9er, right?'],
+    ]},
+    { name: 'Other marks', rows: [
+      ['m_dotq','char','dotted quarter (3/8)','@'], ['m_tempo','char','tempo/dynamics dash','['],
+      ['m_barline','char','barline','|'], ['m_triplet','char','triplet bracket (3)','\\'],
+    ]},
+  ];
+
+  const state = {}; // id -> {status:'unset'|'ok'|'no', value:'', mode, label, guess, ch}
+
+  function buildTable() {
+    const host = document.getElementById('confirmTable');
+    SECTIONS.forEach(sec => {
+      const h = document.createElement('div'); h.className='sechead'; h.textContent = sec.name; host.appendChild(h);
+      sec.rows.forEach(([id, mode, a, b]) => {
+        const isChar = mode === 'char';
+        const label = isChar ? a : ('character  ' + JSON.stringify(a));
+        const guess = b;
+        const ch = isChar ? b : a;           // glyph to display
+        state[id] = { status:'unset', value:'', variant:'TrommelfontRegular', mode, label:a, guess, ch };
+
+        const row = document.createElement('div'); row.className='row';
+        // 1. label
+        const lc = document.createElement('div'); lc.className='lbl';
+        lc.innerHTML = isChar ? label : ('<span class="cap">char ' + JSON.stringify(a) + '</span><br>guess: ' + guess);
+        row.appendChild(lc);
+        // 2. glyph
+        const gc = document.createElement('div'); gc.className='glyphcell';
+        gc.appendChild(glyphSVG(ch, 40));
+        row.appendChild(gc);
+        // 3. toggle
+        const tc = document.createElement('div'); tc.className='toggle';
+        const yes = document.createElement('button'); yes.textContent='✓';
+        const no = document.createElement('button'); no.textContent='✗';
+        tc.appendChild(yes); tc.appendChild(no); row.appendChild(tc);
+        // 4. fix area
+        const fc = document.createElement('div'); fc.className='fix hidden';
+        const inp = document.createElement('input'); inp.type='text';
+        inp.placeholder = isChar ? 'correct character' : 'correct meaning (words)';
+        fc.appendChild(inp);
+        let prev=null, vsel=null;
+        if (isChar) {
+          vsel = makeVariantSelect();
+          vsel.title = 'which font variant?';
+          fc.appendChild(vsel);
+          const pw=document.createElement('span'); pw.className='previewwrap'; prev=glyphSVG('',34); pw.appendChild(prev); fc.appendChild(pw);
+        }
+        row.appendChild(fc);
+
+        function refreshPreview() { if (isChar && prev) drawLine(prev, inp.value || '', 34, state[id].variant); }
+        yes.onclick = () => { state[id].status='ok'; state[id].value=''; yes.className='on-ok'; no.className=''; fc.classList.add('hidden'); updateProgress(); };
+        no.onclick = () => { state[id].status='no'; no.className='on-no'; yes.className=''; fc.classList.remove('hidden'); inp.focus(); updateProgress(); };
+        inp.oninput = () => { state[id].value = inp.value; refreshPreview(); updateProgress(); };
+        if (vsel) vsel.onchange = () => { state[id].variant = vsel.value; refreshPreview(); };
+
+        host.appendChild(row);
+      });
+    });
+  }
+
+  function updateProgress() {
+    const ids = Object.keys(state);
+    const done = ids.filter(i => state[i].status !== 'unset').length;
+    document.getElementById('progress').textContent = done + ' / ' + ids.length + ' rows answered';
+  }
+
+  function exportAnswers() {
+    const lines = ['# Trommelfont typing-table answers', ''];
+    SECTIONS.forEach(sec => {
+      lines.push('## ' + sec.name);
+      sec.rows.forEach(([id, mode, a, b]) => {
+        const s = state[id];
+        const isChar = mode === 'char';
+        if (isChar) {
+          if (s.status === 'ok') lines.push(a + '  =  ' + JSON.stringify(b) + '   [confirmed, variant: Regular]');
+          else if (s.status === 'no') lines.push(a + '  =  CORRECTED: ' + JSON.stringify(s.value) + '   [variant: ' + (VARIANT_LABEL[s.variant]||s.variant) + ']');
+          else lines.push(a + '  =  (unanswered; my guess ' + JSON.stringify(b) + ')');
+        } else {
+          if (s.status === 'ok') lines.push('char ' + JSON.stringify(a) + '  =  ' + b + '   [confirmed]');
+          else if (s.status === 'no') lines.push('char ' + JSON.stringify(a) + '  =  MEANING: ' + s.value);
+          else lines.push('char ' + JSON.stringify(a) + '  =  (unanswered; my guess: ' + b + ')');
+        }
+      });
+      lines.push('');
+    });
+    const out = document.getElementById('exportOut');
+    out.value = lines.join('\n');
+    out.removeAttribute('readonly'); out.select();
+    try { document.execCommand('copy'); } catch(e){}
+    out.setAttribute('readonly','');
+  }
+
+  const freeSvg = document.getElementById('freeSvg');
+  const freeInput = document.getElementById('freeInput');
+  const sizeRange = document.getElementById('sizeRange');
+  const sizeVal = document.getElementById('sizeVal');
+  const variantSel = document.getElementById('variantSel');
+  function renderFree() { sizeVal.textContent = sizeRange.value + 'px'; drawLine(freeSvg, freeInput.value, +sizeRange.value, variantSel.value); }
+  freeInput.addEventListener('input', renderFree);
+  sizeRange.addEventListener('input', renderFree);
+  variantSel.addEventListener('change', renderFree);
+  document.getElementById('exportBtn').addEventListener('click', exportAnswers);
+
+  function init() { renderFree(); buildTable(); updateProgress(); }
+  if (document.fonts && document.fonts.ready) { document.fonts.load('40px TrommelfontRegular').then(init, init); }
+  else init();
+</script>
+</body>
+</html>

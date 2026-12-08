@@ -3,7 +3,7 @@
    embedded-data-URI approach the single-file prototype used).
    Source: http://www.trommelfont.ch/trommelfont/2006Trommelfont.zip
    Character mapping for these fonts is documented in README.md and encoded
-   in js/notation.js (TF_NOTE_CHARS / TF_RESTS). */
+   in js/notation.js (TF_NOTES / TF_RUF / TF_SYM). */
 
 @font-face {
   font-family: 'TrommelfontRegular';
@@ -46,3 +46,12 @@
   src: url('../fonts/2006TSB_.TTF') format('truetype');
   font-display: swap;
 }
+
+/* The same three faces again under their real family name, style-linked the way
+   Word sees them: Bold and Italic are separate symbol sets (rests, time
+   signatures …), selected with font-weight / font-style. The notation line and
+   the Word copy both use this family. */
+@font-face { font-family: '2006Trommelfont'; font-weight: normal; font-style: normal; src: url('../fonts/2006T___.TTF') format('truetype'); }
+@font-face { font-family: '2006Trommelfont'; font-weight: bold;   font-style: normal; src: url('../fonts/2006TB__.TTF') format('truetype'); }
+@font-face { font-family: '2006Trommelfont'; font-weight: normal; font-style: italic; src: url('../fonts/2006TI__.TTF') format('truetype'); }
+@font-face { font-family: '2006Trommelfont'; font-weight: bold;   font-style: italic; src: url('../fonts/2006TBI_.TTF') format('truetype'); }

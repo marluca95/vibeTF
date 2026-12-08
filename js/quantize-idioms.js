@@ -71,6 +71,10 @@
     // independently qualify as a standalone Wirbel. Longer than this is treated as
     // an ordinary roll with a fast pickup rather than a named call.
     const RUF_MAX_TAIL = 8;
+    // A gebundener Ruf (bound call) is a short figure: 5, 7, or 9 strokes. Used
+    // both by the flam-fronted "Schlepp + gebundener Ruf" split in pass 0 and by
+    // the standalone gebundener-Ruf pass 1 below. Hoisted here so both can see it.
+    const GEBUNDEN_MAX_LEN = 10;
 
     const consumed = new Array(n).fill(false);
     const rollGroups = [];
@@ -137,6 +141,24 @@
       return acceptedEnd;
     }
 
+    // The closing Abschlag of a Ruf is an accent and is often played a little
+    // late — enough to fall outside roll speed, which used to leave the roll body
+    // as four orphaned fast strokes (then smeared over the grid as nonsense).
+    // If [startIdx..endIdx] is a clean, even, all-doubles roll body and the next
+    // free stroke is on the other hand and follows within a good 16th, that
+    // stroke is the Abschlag. Returns the (possibly extended) end index.
+    const abschlagMaxGap = rollUnit * 2.7;
+    function withDetachedAbschlag(startIdx, endIdx) {
+      const len = endIdx - startIdx + 1;
+      if (len < 4 || len % 2 !== 0 || len > 16) return endIdx;
+      if (extendWirbelShape(startIdx, endIdx) !== endIdx) return endIdx;
+      const nxt = endIdx + 1;
+      if (nxt >= n || consumed[nxt]) return endIdx;
+      if (strokesSorted[nxt].channel === strokesSorted[endIdx].channel) return endIdx;
+      if (strokesSorted[nxt].tRel - strokesSorted[endIdx].tRel > abschlagMaxGap) return endIdx;
+      return nxt;
+    }
+
     // Pass -1: check taught examples first, before any rule-based guess. A figure
     // you've actually labeled takes priority over everything below it — that's
     // the point of teaching it. Requires an exact stroke count and exact hand
@@ -178,14 +200,75 @@
       }
     }
 
+    // Pass -0.5: Tagwachtstreiche (expert definition). One quarter beat each:
+    //   einfacher  = X yy X Y xx Y   (8 strokes) — the four main strokes sit on
+    //                slots 1,3,4,6 of a SEXTUPLET, the two Zweierli fill slots 2,5
+    //   doppelter  = X yy X Y xx     (7 strokes) — main strokes on slots 1,3,4 of
+    //                a QUINTUPLET, Zweierli on slots 2,5; the next beat mirrors it
+    //                (Y xx Y X yy), so one cycle spans two beats
+    // (capitals = main strokes, lowercase pairs = Zweierli, X/Y = the two hands).
+    // The first eight strokes of both have the same sticking; what tells them
+    // apart is whether the eighth stroke still belongs to this beat (einfacher,
+    // at 5/6) or already is the next beat's first stroke (doppelter, at 1).
+    // Found per beat from the stroke nearest the beat, by sticking + overall
+    // span, so uneven spacing inside the figure does not matter. Runs before the
+    // rule passes, which would otherwise shred it into Doublés, 3erli and flams.
+    // Stored among templateMatches (with a `tagwacht` payload) so playback and
+    // the timing view treat it like any other recognised multi-stroke figure.
+    {
+      const beatSec = quarterSec;
+      const lastT = n ? strokesSorted[n - 1].tRel : 0;
+      const pattern = (start, len) => {
+        if (start + len > n) return false;
+        const X = strokesSorted[start].channel;
+        const want = [true, false, false, true, false, true, true, false]; // true = hand X
+        for (let k = 0; k < len; k++) {
+          if (consumed[start + k]) return false;
+          if ((strokesSorted[start + k].channel === X) !== want[k]) return false;
+        }
+        return true;
+      };
+      for (let b = 0; b * beatSec <= lastT + beatSec * 0.2; b++) {
+        const beatT = b * beatSec;
+        let s = -1, best = beatSec * 0.17;
+        for (let k = 0; k < n; k++) {
+          const d = Math.abs(strokesSorted[k].tRel - beatT);
+          if (!consumed[k] && d < best) { best = d; s = k; }
+        }
+        if (s < 0) continue;
+        const t0 = strokesSorted[s].tRel;
+        const rel = (k) => (strokesSorted[k].tRel - t0) / beatSec;
+        let len = 0;
+        if (pattern(s, 8) && rel(s + 7) < 0.92 && rel(s + 7) > 0.6) len = 8;
+        else if (pattern(s, 7) && rel(s + 6) < 1.02 && rel(s + 6) > 0.6 && (s + 7 >= n || rel(s + 7) >= 0.92)) len = 7;
+        if (!len) continue;
+        const indices = [];
+        for (let k = 0; k < len; k++) { consumed[s + k] = true; indices.push(s + k); }
+        const X = strokesSorted[s].channel, Y = X === 'L' ? 'R' : 'L';
+        const slots = [{ main: X }, { zw: Y }, { main: X }, { main: Y }, { zw: X }];
+        if (len === 8) slots.push({ main: Y });
+        templateMatches.push({
+          indices,
+          label: len === 8 ? 'einfacher Tagwachtstreich' : 'doppelter Tagwachtstreich',
+          tagwacht: { beat: b, tuplet: len === 8 ? 6 : 5, slots }
+        });
+      }
+    }
+
     // Pass 0: a flam-shaped pair (opposite hands, tight gap) that flows immediately
-    // into a short trailing roll (2..RUF_MAX_TAIL more strokes) is a named Ruf call
+    // into a short trailing roll (4..RUF_MAX_TAIL more strokes) is a named Ruf call
     // — e.g. flam + 4 trailing strokes = a 5er-Ruf. This has to run before the
     // general roll pass below, or a fast-enough Ruf gets swallowed whole into one
     // undifferentiated Wirbel and the flam's grace note loses its identity. The
-    // tail has to be an EVEN count: a Ruf's final stroke (the Abschlag) always
-    // counts toward its total, so flam-main (1) + an even tail is always odd —
-    // 3er, 5er, 7er, 9er, never 4er or 6er. Critically, it's only a genuine Ruf
+    // tail has to be an EVEN count of AT LEAST 4: a Ruf's final stroke (the
+    // Abschlag) always counts toward its total, so flam-main (1) + an even tail is
+    // always odd — 5er, 7er, 9er, never 4er or 6er. There is no 3er-Ruf: "Ruf"
+    // names a call that is a clear Wirbel with two strokes per hand, which needs a
+    // roll body of at least one full double PLUS the Abschlag (tail >= 4). A tail
+    // of 2 — which used to be mislabeled "3er-Ruf" — is not a call; letting it
+    // through also meant a genuine 5er-Ruf whose Abschlag detached (a slightly
+    // wider final gap, natural for the closing accent) got grabbed as a bogus
+    // "3er-Ruf" with its last stroke dropped. Critically, it's only a genuine Ruf
     // if the roll body — the main note through the second-to-last tail stroke,
     // i.e. everything except the flam's grace note and the final Abschlag — is a
     // clean, all-doubles Wirbel with nothing left over. A tail that merely
@@ -196,9 +279,26 @@
       const a = strokesSorted[i], b = strokesSorted[i + 1];
       const gapMs = (b.tRel - a.tRel) * 1000;
       if (a.channel !== b.channel && gapMs <= cfg.flamMaxGapMs) {
-        const tailEnd = extendRoll(i + 1);
+        let tailEnd = extendRoll(i + 1);
+        // a late Abschlag still belongs to the Ruf (roll body starts at the main
+        // stroke if it is doubled, one later if the flam sits on a single stroke)
+        if (i + 2 <= tailEnd) {
+          const bodyStart = strokesSorted[i + 2].channel === strokesSorted[i + 1].channel ? i + 1 : i + 2;
+          tailEnd = withDetachedAbschlag(bodyStart, tailEnd);
+        }
         const tailCount = tailEnd - (i + 1);
-        if (tailCount >= 2 && tailCount % 2 === 0 && tailCount <= RUF_MAX_TAIL) {
+        // The deciding question: does the flam's main stroke (i+1) begin a
+        // double — i.e. does its own hand repeat immediately at i+2? That
+        // separates two genuinely different figures that a pure stroke count
+        // would wrongly conflate.
+        const mainDoubled = (i + 2 <= tailEnd) && strokesSorted[i + 2].channel === strokesSorted[i + 1].channel;
+
+        if (mainDoubled && tailCount >= 4 && tailCount % 2 === 0 && tailCount <= RUF_MAX_TAIL) {
+          // Regular Ruf: the flam flows straight into the roll — its main stroke
+          // is the first stroke of the roll's first double, so main + tail is one
+          // integrated all-doubles roll closed by the Abschlag. Count = main (1)
+          // + tail, always odd: 5er / 7er / 9er-Ruf. e.g. flam + R,L,L,R,R,L,L,R =
+          // a 9er-Ruf.
           const rollBodyEnd = tailEnd - 1; // everything up to, but not including, the Abschlag
           if (extendWirbelShape(i + 1, rollBodyEnd) === rollBodyEnd) {
             const tailIndices = [];
@@ -206,6 +306,29 @@
             consumed[i] = true;
             consumed[i + 1] = true;
             const kind = (tailCount + 1) + 'er-Ruf';
+            graceGroups.push({ graceIndices: [i], mainIndex: i + 1, kind });
+            rufGroups.push({ mainIndex: i + 1, tailIndices, kind });
+            i = tailEnd + 1;
+            continue;
+          }
+        } else if (!mainDoubled && tailCount >= 5 && tailCount % 2 === 1 && tailCount <= GEBUNDEN_MAX_LEN) {
+          // Schlepp + gebundener Ruf: the flam is a Schlepp ornament on a SINGLE
+          // main stroke (its hand does not repeat), and an independent gebundener
+          // Ruf follows, starting at i+2 — a clean all-doubles roll body closed by
+          // its own Abschlag. This is NOT the same figure as a regular Ruf, even
+          // when the raw stroke totals coincide (the sole difference: here the
+          // Schlepp is not part of the roll). e.g. flam + L,L,R,R,L,L,R = Schlepp +
+          // gebundener 7er-Ruf. The count names the gebundener Ruf itself (the
+          // strokes after the Schlepp's main). No hand (rechts/links) suffix:
+          // whether a gebundener Ruf is "handed" depends on its length, but for
+          // notation "gebundener Ner-Ruf" is enough on its own.
+          const bodyEnd = tailEnd - 1; // gebundener Ruf body: i+2 .. tailEnd-1
+          if (extendWirbelShape(i + 2, bodyEnd) === bodyEnd) {
+            const tailIndices = [];
+            for (let k = i + 2; k <= tailEnd; k++) { consumed[k] = true; tailIndices.push(k); }
+            consumed[i] = true;
+            consumed[i + 1] = true;
+            const kind = 'Schlepp + gebundener ' + tailCount + 'er-Ruf';
             graceGroups.push({ graceIndices: [i], mainIndex: i + 1, kind });
             rufGroups.push({ mainIndex: i + 1, tailIndices, kind });
             i = tailEnd + 1;
@@ -236,11 +359,11 @@
     // here, since it isn't a call at all. For anything 5 or longer, it's only a
     // genuine Ruf if everything except the final Abschlag is a clean, all-doubles
     // Wirbel — not merely containing a double somewhere, the whole roll body.
-    const GEBUNDEN_MAX_LEN = 10;
+    // (GEBUNDEN_MAX_LEN is declared near the top of detectIdioms.)
     i = 0;
     while (i < n) {
       if (consumed[i]) { i++; continue; }
-      const end = extendRoll(i);
+      const end = withDetachedAbschlag(i, extendRoll(i));
       const runLen = end - i + 1;
 
       if (runLen === 2 && strokesSorted[i].channel === strokesSorted[end].channel) {

@@ -21,6 +21,7 @@
   let rawLog = [];               // {channel, t}  t = absolute audioCtx time
   let lastAccepted = { L: -Infinity, R: -Infinity };
   let lastQuantized = [];
+  let lastNotationScore = null;
   let lastFiltered = [];
   let lastCfg = null;
   let lastIdioms = { rollGroups: [], graceGroups: [], rufGroups: [], boundRufGroups: [], templateMatches: [] };
@@ -62,7 +63,6 @@
   const padL = el('padL');
   const padR = el('padR');
   const vizSvg = el('viz');
-  const notationSvg = el('notation');
   const rawTableBody = document.querySelector('#rawTable tbody');
   const btnAddExample = el('btnAddExample');
   const btnClearExamples = el('btnClearExamples');
